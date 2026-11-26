@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16324F">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Tablero de Coordinación · Fika</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;background:linear-gradient(135deg,#0E2238,#16324F 60%,#1F4468);color:#fff}
+  .caja{text-align:center;padding:28px;max-width:420px}
+  .logo{width:72px;height:72px;border-radius:20px;background:#8CC63F;color:#16324F;font-weight:900;font-size:38px;display:grid;place-items:center;margin:0 auto 18px;box-shadow:0 0 0 6px rgba(140,198,63,.25)}
+  h1{font-size:22px;margin:0 0 6px} p{opacity:.8;margin:0 0 18px;line-height:1.45}
+  .rueda{width:34px;height:34px;border:4px solid rgba(255,255,255,.2);border-top-color:#8CC63F;border-radius:50%;margin:0 auto;animation:g 1s linear infinite}
+  @keyframes g{to{transform:rotate(360deg)}}
+  button{background:#8CC63F;color:#16324F;border:0;border-radius:12px;padding:13px 22px;font-weight:800;font-size:16px;cursor:pointer}
+  .err{background:rgba(217,83,79,.15);border:1px solid rgba(217,83,79,.5);border-radius:12px;padding:12px;font-size:13px;margin-top:14px;text-align:left}
+</style>
+</head>
+<body>
+<div class="caja" id="caja"><div class="logo">F</div><h1>Tablero de Coordinación</h1><p>Fika · Educación y Animación</p><div class="rueda"></div></div>
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js"></script>
+<script>
+(() => {
+/* ===== CONFIGURACIÓN (se rellena una vez) ===== */
+const FIKA = {
+  clientId: "4bd4a543-06b1-494f-8f6f-b935951b6dd8",
+  tenantId: "b676c7b6-8fc5-4c85-bb21-21fba9b0e20b",
+  host: "zagales.sharepoint.com",
+  sitio: "/sites/OsZagales",
+  ruta: "CENTROS EDUCATIVOS/SUR/GENERAL ANDALUCIA/1. HERRAMIENTAS PRODUCTIVIDAD/HERRAMIENTA TAREAS COORDINADORES",
+  archivo: "tablero-coordinacion-fika.html"
+};
+/* ============================================== */
+const SCOPES = ["User.Read","Files.ReadWrite.All","Sites.Read.All","Mail.Send"];
+const caja = document.getElementById("caja");
+const enc = url => "u!" + btoa(unescape(encodeURIComponent(url))).replace(/=+$/,"").replace(/\//g,"_").replace(/\+/g,"-");
+function pantalla(html){ caja.innerHTML = `<div class="logo">F</div>${html}`; }
+(async () => {
+  if (!FIKA.tokenPrueba && (/^__/.test(FIKA.clientId) || location.protocol==="file:")){
+    pantalla(`<h1>Esta página todavía no está activada</h1><p>Es la puerta de entrada del tablero por internet. Funcionará cuando esté publicada y registrada en Microsoft 365. Mientras tanto, abre el tablero desde el acceso directo del escritorio.</p>`);
+    return;
+  }
+  try{
+    let token = FIKA.tokenPrueba, app = null, cuenta = null;
+    if (!token){
+      app = new msal.PublicClientApplication({ auth:{ clientId:FIKA.clientId, authority:`https://login.microsoftonline.com/${FIKA.tenantId}`, redirectUri:location.origin+location.pathname }, cache:{ cacheLocation:"localStorage" } });
+      await app.initialize();
+      const r = await app.handleRedirectPromise(); if (r && r.account) app.setActiveAccount(r.account);
+      cuenta = app.getActiveAccount() || app.getAllAccounts()[0];
+      if (!cuenta){
+        const h = new Date().getHours();
+        pantalla(`<h1>${h<14?"Buenos días":h<21?"Buenas tardes":"Buenas noches"}, equipo</h1><p>Entra con tu cuenta de trabajo de Microsoft, la misma del correo.</p><button id="b">Entrar con Microsoft</button>`);
+        document.getElementById("b").onclick = () => app.loginRedirect({ scopes:SCOPES, prompt:"select_account" });
+        return;
+      }
+      app.setActiveAccount(cuenta);
+      try{ token = (await app.acquireTokenSilent({ scopes:SCOPES, account:cuenta })).accessToken; }
+      catch(e){ return app.acquireTokenRedirect({ scopes:SCOPES, account:cuenta }); }
+    }
+    const G = (ruta) => fetch("https://graph.microsoft.com/v1.0"+ruta, { headers:{ Authorization:"Bearer "+token }, cache:"no-store" }).then(async r=>{ if(!r.ok){ let m=""; try{ m=(await r.json()).error.message; }catch(_){} throw new Error(r.status+" "+m); } return r; });
+    let carpeta;
+    if (FIKA.enlaceCarpeta) carpeta = await (await G(`/shares/${enc(FIKA.enlaceCarpeta)}/driveItem`)).json();
+    else { const sitio = await (await G(`/sites/${FIKA.host}:${FIKA.sitio}`)).json(); const drive = await (await G(`/sites/${sitio.id}/drive`)).json();
+      carpeta = await (await G(`/drives/${drive.id}/root:/${FIKA.ruta.split("/").map(encodeURIComponent).join("/")}`)).json(); }
+    const item = await (await G(`/drives/${carpeta.parentReference.driveId}/items/${carpeta.id}:/${encodeURIComponent(FIKA.archivo)}`)).json();
+    let html = null;
+    try{ const r = await fetch(item["@microsoft.graph.downloadUrl"], { cache:"no-store" }); if (r.ok) html = await r.text(); }catch(_){}
+    if (!html) html = await (await G(`/drives/${carpeta.parentReference.driveId}/items/${item.id}/content`)).text();
+    const web = { clientId:FIKA.clientId, tenantId:FIKA.tenantId, enlaceCarpeta:FIKA.enlaceCarpeta, host:FIKA.host, sitio:FIKA.sitio, ruta:FIKA.ruta, tokenPrueba:FIKA.tokenPrueba, usuarioPrueba:FIKA.usuarioPrueba, nombrePrueba:FIKA.nombrePrueba };
+    window.__FIKA_WEB = web; try{ sessionStorage.setItem("fikaWeb", JSON.stringify(web)); }catch(_){}
+    document.open(); document.write(html); document.close();
+  }catch(e){
+    console.error(e);
+    pantalla(`<h1>No se ha podido abrir el tablero</h1><p>Comprueba que tienes acceso a la carpeta del tablero en SharePoint. Si sigue fallando, avisa a Alexis.</p><button onclick="location.reload()">Reintentar</button><div class="err">${String(e.message).replace(/[<>&]/g,"")}</div>`);
+  }
+})();
+})();
+</script>
+</body>
+</html>
